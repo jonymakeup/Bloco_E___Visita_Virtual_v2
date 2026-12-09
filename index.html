@@ -875,9 +875,39 @@ async function openRanking(){
   if(supabaseReady()){
     rankStatus='A carregar ranking online…';
     try{
-      await connectSupabase();const {data:remote,error}=await supa.from('score_players').select('player_id,name,total,conversas,basquete,computador,exploracao,updated_at').order('total',{ascending:false}).limit(100);
-      if(error)throw error;ps=remote.map(x=>({name:x.name,total:x.total,cat:{conversas:x.conversas,basquete:x.basquete,computador:x.computador,exploracao:x.exploracao},flappyBest:0,updated:x.updated_at}));rankStatus='Ranking global guardado no Supabase.';
-    }catch(e){rankStatus='Não foi possível contactar o Supabase; a mostrar este navegador.';console.warn(e);}
+      await connectSupabase();
+      const {data:remote,error}=await supa
+        .from('score_players')
+        .select('player_id,name,total,conversas,basquete,computador,exploracao,updated_at')
+        .order('total',{ascending:false})
+        .limit(100);
+      if(error)throw error;
+      if(Array.isArray(remote)){
+        ps=remote.map(x=>{
+          const localMatch=DB.data.players[x.name];
+          return {
+            player_id:x.player_id,
+            name:x.name,
+            total:Number(x.total||0),
+            cat:{
+              conversas:Number(x.conversas||0),
+              basquete:Number(x.basquete||0),
+              computador:Number(x.computador||0),
+              exploracao:Number(x.exploracao||0)
+            },
+            flappyBest:localMatch?Number(localMatch.flappyBest||0):0,
+            flappySeconds:localMatch?Number(localMatch.flappySeconds||0):0,
+            updated:x.updated_at||Date.now()
+          };
+        });
+        rankStatus=ps.length
+          ?'Ranking global guardado no Supabase ('+ps.length+' '+(ps.length===1?'jogador':'jogadores')+').'
+          :'Ligado ao Supabase, mas ainda não há registos na tabela score_players.';
+      }
+    }catch(e){
+      rankStatus='Não foi possível ler o ranking do Supabase ('+(e.message||'erro de ligação')+'); a mostrar este navegador.';
+      console.warn('Erro ao carregar ranking Supabase:',e);
+    }
   }
   const rows=ps.map((p,i)=>'<tr class="'+(p.name===cur?'me':'')+'"><td>'+(i+1)+'</td><td>'+esc(p.name)+'</td><td><b>'+p.total+'</b></td><td>'+(p.cat.conversas||0)+'</td><td>'+(p.cat.basquete||0)+'</td><td>'+(p.cat.computador||0)+'</td><td>'+(p.cat.exploracao||0)+'</td><td>'+(p.flappyBest||0)+'</td></tr>').join('')||'<tr><td colspan="8">Ainda não há jogadores.</td></tr>';
   w.innerHTML='<div class="wbar"><span>🏆 Ranking e base de dados</span><button type="button" data-x>Fechar [Esc]</button></div><div class="wbody"><p class="small">'+rankStatus+(DB.offline?' — <b>o armazenamento está bloqueado: os pontos só duram nesta sessão</b>':'')+'</p><div class="tw"><table><tr><th>#</th><th>Jogador</th><th>Total</th><th>Conversas</th><th>Basquete</th><th>Computador</th><th>Exploração</th><th>Flappy</th></tr>'+rows+'</table></div><div class="btns"><button type="button" data-csv>Exportar CSV</button><button type="button" data-json>Exportar JSON</button><button type="button" data-reset class="danger">Apagar os meus pontos</button></div></div>';
