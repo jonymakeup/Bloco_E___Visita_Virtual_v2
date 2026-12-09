@@ -732,8 +732,8 @@ function updateVRBall(dt){if(!vrBallController)return;vrBallController.getWorldP
 /* ---------- Base de dados local + Supabase opcional ----------
    Define SUPABASE_URL e SUPABASE_ANON_KEY depois de criares o projeto e aplicares schema.sql.
    Nunca coloques aqui a chave service_role. */
-const SUPABASE_URL='';
-const SUPABASE_ANON_KEY='';
+const SUPABASE_URL='https://ydazjrwesovrzauvyeap.supabase.co';
+const SUPABASE_ANON_KEY='sb_publishable_Nofhg1fcKwVIjE2ZpgdAtA_1WnebOMR';
 const supabaseReady=()=>/^https:\/\/[a-z0-9-]+\.supabase\.co$/i.test(SUPABASE_URL)&&SUPABASE_ANON_KEY.length>20;
 let supa=null,supaUid=null;
 async function connectSupabase(){
