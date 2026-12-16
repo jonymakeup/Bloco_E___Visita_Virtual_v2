@@ -46,7 +46,7 @@ button:focus-visible{outline:3px solid var(--fg);outline-offset:2px}
 <div id="menu"><div class="card">
 <h1>Bloco E – Visita Virtual</h1>
 <p>Anda pelo piso do bloco, entra nas salas e abre as portas de metal apontando o ponteiro ao centro do ecrã. Começa às 08:00 e ao fim do dia chega a noite. As paredes são sólidas. As escadas descem a um Piso -1 com salas e uma saída para o pátio. Há pessoas a passear com quem podes falar, e uma bola de basquetebol lá fora.</p>
-<div class="k"><b>W A S D / setas</b><span>andar (Shift para correr)</span><b>Rato</b><span>olhar à volta</span><b>E ou clique</b><span>abrir / fechar a porta apontada</span><b>T / N</b><span>T muda a velocidade do tempo, N salta entre 08:00 e 20:00</span><b>E perto de alguém</b><span>falar</span><b>E na bola</b><span>apanhar, e atirar outra vez ao cesto</span><b>Quest 3</b><span>manípulo esquerdo anda, direito roda, gatilho interage</span><b>Pontos</b><span>responde certo às pessoas, encesta, joga Flappy Bird nos computadores (1 ponto por minuto) e descobre salas novas</span><b>L</b><span>ranking e base de dados</span></div>
+<div class="k"><b>W A S D / setas</b><span>andar (Shift para correr)</span><b>Rato</b><span>olhar à volta</span><b>E ou clique</b><span>abrir / fechar a porta apontada</span><b>T / N</b><span>T muda a velocidade do tempo, N salta entre 08:00 e 20:00</span><b>E perto de alguém</b><span>falar</span><b>E na bola</b><span>apanhar, e atirar outra vez ao cesto</span><b>Comando</b><span>manípulo esquerdo anda, direito olha, A salta, X ou RT usa, Y ranking, LB/RB tempo, L3/LT corre, Start pausa (posições de um comando Xbox)</span><b>Quest 3</b><span>aponta com a mão; gatilho usa, grip agarra a bola, manípulo esquerdo anda, direito roda, A salta, B dia/noite, X menu, Y pontos</span><b>Pontos</b><span>responde certo às pessoas, encesta, joga Flappy Bird nos computadores (1 ponto por minuto) e descobre salas novas</span><b>L</b><span>ranking e base de dados</span></div>
 <p><label>Nome do jogador<br><input id="pname" type="text" maxlength="24" placeholder="O teu nome" autocomplete="off"></label></p><button id="play">Jogar com teclado e rato</button><button id="rank" type="button">Ranking</button><button id="vr" disabled>Entrar em VR (Meta Quest)</button>
 <p id="msg"></p>
 </div></div>
@@ -469,12 +469,13 @@ function setPrompt(t){
 }
 const speechEl=$('speech'),speechSpan=speechEl.firstElementChild;let speechTimer=null;
 function sayLine(name,text){
+  if(renderer.xr.isPresenting)vrMsg(name?name+': '+text:text);
   speechSpan.textContent=name?name+': "'+text+'"':text;
   speechEl.hidden=false;clearTimeout(speechTimer);speechTimer=setTimeout(()=>{speechEl.hidden=true;},2600);
 }
 const rc=new THREE.Raycaster();rc.far=2.8;
 function aim(){
-  camera.getWorldPosition(v1);camera.getWorldDirection(v2);rc.set(v1,v2);
+  aimRay();
   const h=rc.intersectObjects(occ,false)[0];if(!h)return null;
   const u=h.object.userData;
   if(u.door)return{type:'door',ref:u.door};
@@ -552,7 +553,7 @@ function hud(){
     else if(a.type==='computer')txt='Usar o computador';
     else txt='Apanhar a bola';
   }
-  setPrompt(txt?txt+(renderer.xr.isPresenting?'':'  [E]'):'');
+  setPrompt(txt?txt+(renderer.xr.isPresenting?'':pad.on?'  [X]':'  [E]'):'');
   camera.getWorldPosition(v1);let n;
   if(dolly.position.y<-.5){n='Corredor (Piso -1)';for(const r of roomsB)if(v1.x>=r[1]&&v1.x<=r[3]&&v1.z>=r[2]&&v1.z<=r[4]){n=r[0];break;}}
   else{const ins=v1.x>=bx0&&v1.x<=bx1&&v1.z>=bz0&&v1.z<=bz1;n=ins?'Corredor':'Pátio exterior';
@@ -585,10 +586,9 @@ if(navigator.xr&&navigator.xr.isSessionSupported){
   }).catch(()=>{});
 }else msg.textContent='VR indisponível aqui. No Meta Quest, abre este link no Meta Quest Browser.';
 vrb.onclick=async()=>{
-  try{const s=await navigator.xr.requestSession('immersive-vr',{optionalFeatures:['local-floor','bounded-floor']});renderer.xr.setSession(s);}
+  try{const s=await navigator.xr.requestSession('immersive-vr',{optionalFeatures:['local-floor','bounded-floor','hand-tracking']});const n=$('pname').value.trim().slice(0,24);if(!cur&&n){cur=n;DB.data.last=n;DB.player(n);DB.save();refreshScore();}renderer.xr.setSession(s);if(supabaseReady())connectSupabase().catch(e=>console.warn(e));}
   catch(e){msg.textContent='Não foi possível iniciar o VR: '+e.message;}
 };
-[0,1].forEach(i=>{const c=renderer.xr.getController(i);c.addEventListener('selectstart',interact);dolly.add(c);});
 renderer.xr.addEventListener('sessionstart',()=>{ret.visible=true;menu.hidden=true;playing=true;cross.hidden=roomEl.hidden=true;});
 renderer.xr.addEventListener('sessionend',()=>{
   ret.visible=false;pm.visible=false;playing=false;camera.position.set(0,1.65,0);camera.rotation.set(0,0,0);
@@ -684,16 +684,18 @@ function step(dt){
     if(s)for(const src of s.inputSources){
       const g=src.gamepad;if(!g)continue;const sx=g.axes[2]||0,sy=g.axes[3]||0;
       if(src.handedness==='left'){camera.getWorldDirection(v2);v2.y=0;v2.normalize();const fy=Math.abs(sy)>.15?-sy:0,fx=Math.abs(sx)>.15?sx:0;mx+=(v2.x*fy-v2.z*fx)*2;mz+=(v2.z*fy+v2.x*fx)*2;}
-      else if(src.handedness==='right'){if(g.buttons[0]&&g.buttons[0].pressed)jumpRequested=true;const bA=g.buttons[4];if(bA&&bA.pressed){if(!aHeld){aHeld=true;tod=(tod>=8&&tod<20)?20:8;}}else aHeld=false;if(Math.abs(sx)<.3)turnCool=0;else if(Math.abs(sx)>.7&&turnCool<=0){rotateAround(-Math.sign(sx)*Math.PI/6);turnCool=1;}}
+      else if(src.handedness==='right'){if(Math.abs(sx)<.3)turnCool=0;else if(Math.abs(sx)>.7&&turnCool<=0){rotateAround(-Math.sign(sx)*Math.PI/6);turnCool=1;}}
     }
+    if(pad.lx||pad.ly){camera.getWorldDirection(v2);v2.y=0;v2.normalize();mx+=(-v2.x*pad.ly-v2.z*pad.lx)*2;mz+=(-v2.z*pad.ly+v2.x*pad.lx)*2;}
+    if(Math.abs(pad.rx)>.7&&turnCool<=0){rotateAround(-Math.sign(pad.rx)*Math.PI/6);turnCool=1;}
     camera.getWorldPosition(v1);
   }else{
-    sp=keys.ShiftLeft||keys.ShiftRight?4:2.2;const f=(keys.KeyW||keys.ArrowUp?1:0)-(keys.KeyS||keys.ArrowDown?1:0),r=(keys.KeyD||keys.ArrowRight?1:0)-(keys.KeyA||keys.ArrowLeft?1:0);const sn=Math.sin(yaw),cs=Math.cos(yaw);mx=(-sn*f+cs*r)*sp;mz=(-cs*f-sn*r)*sp;if(f&&r){mx*=.7071;mz*=.7071;}v1.set(dolly.position.x,0,dolly.position.z);
+    sp=keys.ShiftLeft||keys.ShiftRight||pad.run?4:2.2;const f=Math.max(-1,Math.min(1,(keys.KeyW||keys.ArrowUp?1:0)-(keys.KeyS||keys.ArrowDown?1:0)-pad.ly)),r=Math.max(-1,Math.min(1,(keys.KeyD||keys.ArrowRight?1:0)-(keys.KeyA||keys.ArrowLeft?1:0)+pad.lx));const sn=Math.sin(yaw),cs=Math.cos(yaw);mx=(-sn*f+cs*r)*sp;mz=(-cs*f-sn*r)*sp;const len=Math.hypot(f,r);if(len>1){mx/=len;mz/=len;}v1.set(dolly.position.x,0,dolly.position.z);
   }
   const p={x:bx+mx*dt,z:bz+mz*dt,y:dolly.position.y};const tx=p.x,tz=p.z;p.x=tx;p.z=bz;resolve(p);p.z=tz;resolve(p);dolly.position.x=p.x;dolly.position.z=p.z;
   const ground=gy(p.x,p.z),onGround=dolly.position.y<=ground+.06;
-  if((jumpRequested||keys.Space)&&!jumpHeld&&onGround){jumpVelocity=5.1;jumpHeld=true;}jumpRequested=false;
-  if(!keys.Space&&!xr)jumpHeld=false;
+  if((jumpRequested||keys.Space||pad.jump)&&!jumpHeld&&onGround){jumpVelocity=5.1;jumpHeld=true;}jumpRequested=false;
+  if(!keys.Space&&!pad.jump)jumpHeld=false;
   if(jumpVelocity!==0||dolly.position.y>ground+.02){jumpVelocity-=14*dt;dolly.position.y+=jumpVelocity*dt;if(dolly.position.y<=ground){dolly.position.y=ground;jumpVelocity=0;}}
   else dolly.position.y+=(ground-dolly.position.y)*Math.min(1,dt*16);
   if(!Number.isFinite(dolly.position.y)||dolly.position.y<-3.2){dolly.position.set(P(352),0,P(238));jumpVelocity=0;}
@@ -715,18 +717,6 @@ function updateNPC(n,dt,t){
   n.hit.position.set(n.grp.position.x,.9,n.grp.position.z);n.bub.position.set(n.grp.position.x,2.05,n.grp.position.z);
 }
 
-let vrBallController=null;const vrBallLast=new THREE.Vector3(),vrBallVelocity=new THREE.Vector3();
-function grabBall(controller){
-  if(ball.held)return false;controller.getWorldPosition(v1);
-  if(v1.distanceTo(ball.mesh.position)>.58)return false;
-  const idx=occ.indexOf(ball.mesh);if(idx>=0)occ.splice(idx,1);ball.held=true;ball.vel.set(0,0,0);controller.add(ball.mesh);ball.mesh.position.set(0,-.06,-.16);vrBallController=controller;vrBallLast.copy(v1);vrBallVelocity.set(0,0,0);sayLine('Bola','Agarrada — solta o grip para lançar.');return true;
-}
-function releaseBall(controller){
-  if(vrBallController!==controller)return;controller.getWorldPosition(v1);controller.getWorldDirection(v2);controller.remove(ball.mesh);scene.add(ball.mesh);ball.mesh.position.copy(v1).addScaledVector(v2,.22);ball.vel.copy(vrBallVelocity).addScaledVector(v2,2.3);ball.held=false;occ.push(ball.mesh);vrBallController=null;
-}
-function updateVRBall(dt){if(!vrBallController)return;vrBallController.getWorldPosition(v1);vrBallVelocity.copy(v1).sub(vrBallLast).multiplyScalar(1/Math.max(dt,.016)).clampLength(0,9);vrBallLast.copy(v1);}
-// Substitui o gesto anterior: seletor abre portas/objetos; grip próximo agarra e lança a bola.
-[0,1].forEach(i=>{const controller=renderer.xr.getController(i);controller.addEventListener('squeezestart',()=>{if(!grabBall(controller))interact();});controller.addEventListener('squeezeend',()=>releaseBall(controller));});
 /* ================= VERSÃO 5 – pontos, base de dados, quiz, Flappy Bird, basquetebol e mais pessoas ================= */
 
 /* ---------- Base de dados local + Supabase opcional ----------
@@ -815,7 +805,7 @@ const toastEl=el('div');toastEl.id='toast';document.body.appendChild(toastEl);
 const lockHint=el('div',null,'Clica no ecrã para voltar a controlar o rato');lockHint.id='lockhint';lockHint.hidden=true;document.body.appendChild(lockHint);
 const ov=el('div');ov.id='ov';ov.hidden=true;document.body.appendChild(ov);
 let toastTimer=null;
-function toast(t){toastEl.textContent=t;toastEl.classList.add('show');clearTimeout(toastTimer);toastTimer=setTimeout(()=>toastEl.classList.remove('show'),2600);}
+function toast(t){if(renderer.xr.isPresenting)vrMsg(t);toastEl.textContent=t;toastEl.classList.add('show');clearTimeout(toastTimer);toastTimer=setTimeout(()=>toastEl.classList.remove('show'),2600);}
 function refreshScore(){
   const p=cur?DB.player(cur):null;if(!p){scoreEl.hidden=true;return;}
   scoreEl.innerHTML='<div class="sc1">⭐ <b>'+p.total+'</b> pontos <span>· '+esc(cur)+'</span></div><div class="sc2">'+Object.keys(CATS).map(k=>CATS[k]+' '+(p.cat[k]||0)).join(' · ')+'</div>';
@@ -978,8 +968,8 @@ function openQuiz(n){
 }
 
 /* ---------- Computador: Flappy Bird + páginas ---------- */
-let fpCleanup=null;
-function stopFlappy(){if(fpCleanup){fpCleanup();fpCleanup=null;}ovKeys=null;}
+let fpCleanup=null,fpApi=null;
+function stopFlappy(){fpApi=null;if(fpCleanup){fpCleanup();fpCleanup=null;}ovKeys=null;}
 function flappyView(area){
   const p=DB.player(cur||'Convidado');
   area.innerHTML='<div class="fpwrap"><canvas width="360" height="520"></canvas><div class="fpside"><h3>🐤 Flappy Bird</h3><p class="small">Espaço, ↑ ou clique para saltar. Passa entre os canos.</p><p><b>Ganhas 1 ponto por cada minuto de jogo.</b></p><div class="fpbar"><i></i></div><p class="small" data-t></p><p>Canos desta ronda: <b data-s>0</b><br>Melhor resultado: <b data-b>0</b></p></div></div>';
@@ -1037,9 +1027,10 @@ function flappyView(area){
     bar.style.width=(p.flappyAcc/60*100)+'%';tEl.textContent='Próximo ponto em '+(60-s)+' s de jogo. Tempo total: '+Math.round(p.flappySeconds||0)+' s.';
     sEl.textContent=score;bEl.textContent=p.flappyBest||0;
   }
-  function loop(ts){raf=requestAnimationFrame(loop);const dt=Math.min(.033,(ts-(last||ts))/1000);last=ts;update(dt);draw();info();}
+  function loop(ts){raf=requestAnimationFrame(loop);const dt=Math.min(.033,(ts-(last||ts))/1000);last=ts;if(renderer.xr.isPresenting)return;update(dt);draw();info();}
   cvs.addEventListener('pointerdown',e=>{e.preventDefault();flap();});
   ovKeys=e=>{if((e.code==='Space'||e.code==='ArrowUp'||e.code==='KeyW')&&!e.repeat)flap();};
+  fpApi={flap,tick:dt=>{update(dt);draw();info();}};draw();
   reset();raf=requestAnimationFrame(loop);
   fpCleanup=()=>{cancelAnimationFrame(raf);DB.save();};
 }
@@ -1048,7 +1039,7 @@ const PAGES={
   mapa:['Mapa do Bloco E','Salas TIC 04, 05 e 06, Sala de Aula 21, Sala de Professores, Estúdio Multimédia, Área Técnica, Pequenos Grupos 03, corredores e o Piso -1.']
 };
 function openComputer(c){
-  if(renderer.xr.isPresenting){sayLine('Computador','O Flappy Bird precisa de teclado e rato. Sai do VR para jogar.');return;}
+  if(renderer.xr.isPresenting){vrComputer(c);return;}
   if(!cur)cur='Convidado';
   computerActive=c;
   const w=el('div','win');
@@ -1299,7 +1290,7 @@ function interact(){
   if(a.type==='door'){const d=a.ref;
     if(d.target===0){if(d.t<.05)d.sign=(d.h?v1.z-d.cz:v1.x-d.cx)>0?1:-1;d.target=1;}
     else if(Math.hypot(v1.x-d.cx,v1.z-d.cz)<.9)setPrompt('Afasta-te da porta para a fechar');else d.target=0;}
-  else if(a.type==='npc'){if(renderer.xr.isPresenting||!cur)sayLine(a.ref.name,a.ref.greet[Math.floor(Math.random()*a.ref.greet.length)]);else openQuiz(a.ref);}
+  else if(a.type==='npc'){if(renderer.xr.isPresenting)vrQuiz(a.ref);else if(!cur)sayLine(a.ref.name,a.ref.greet[Math.floor(Math.random()*a.ref.greet.length)]);else openQuiz(a.ref);}
   else if(a.type==='ball')pickupBall();
   else if(a.type==='globe'){globeGroup.rotation.y+=Math.PI/3;sayLine('Globo','O globo rodou.');}
   else if(a.type==='computer')openComputer(a.ref);
@@ -1307,12 +1298,312 @@ function interact(){
 renderer.xr.addEventListener('sessionstart',()=>{if(!cur){cur='Convidado';DB.player(cur);refreshScore();}});
 refreshScore();
 
+/* ================= VERSÃO 6 – comandos (gamepad) e VR com mãos ================= */
+
+/* ---------- Comando ---------- */
+const PADKEY='blocoE_comando_v1';
+const PAD_STD={b:{jump:0,use:2,use2:7,back:1,rank:3,time:4,night:5,run:10,run2:6,start:9,up:12,down:13,left:14,right:15},a:{lx:[0,1],ly:[1,1],rx:[2,1],ry:[3,1]}};
+const pad={on:false,lx:0,ly:0,rx:0,ry:0,run:false,jump:false,prev:{},map:null,id:'',nav:0};
+let calib=null;
+const gamepads=()=>[...(navigator.getGamepads?navigator.getGamepads():[])].filter(g=>g&&g.connected&&g.mapping!=='xr-standard');
+function padMap(id){try{const m=JSON.parse(localStorage.getItem(PADKEY)||'{}')[id];if(m)return m;}catch(e){}return PAD_STD;}
+const dz=v=>Math.abs(v)<.18?0:Math.sign(v)*Math.min(1,(Math.abs(v)-.18)/.82);
+function pollPad(dt){
+  const list=gamepads();
+  const g=list.find(p=>p.buttons.some(b=>b.pressed))||list.find(p=>p.id===pad.id)||list[0];
+  pad.lx=pad.ly=pad.rx=pad.ry=0;pad.run=pad.jump=false;
+  if(!g){pad.on=false;pad.prev={};return;}
+  if(pad.id!==g.id){pad.id=g.id;pad.map=padMap(g.id);pad.prev={};}
+  if(calib){calibStep(g,dt);return;}
+  const m=pad.map,down={},hit={};
+  for(const k in m.b){const b=g.buttons[m.b[k]];down[k]=!!b&&(b.pressed||b.value>.5);hit[k]=down[k]&&!pad.prev[k];}
+  pad.prev=down;
+  for(const k in m.a){const [i,s]=m.a[k];pad[k]=dz(g.axes[i]||0)*s;}
+  if(Object.values(down).some(x=>x)||pad.lx||pad.ly||pad.rx||pad.ry)pad.on=true;
+  pad.run=down.run||down.run2;
+  if(renderer.xr.isPresenting){
+    pad.jump=down.jump;if(hit.jump)jumpRequested=true;
+    if(hit.use||hit.use2)vrSelect(vrHandSource());
+    if(hit.back)closePanel();if(hit.start)vrMenu();
+    return;
+  }
+  const root=!ov.hidden?ov:!computerUI.hidden?computerUI:!menu.hidden?menu:null;
+  if(root){padUI(root,hit,dt);pad.lx=pad.ly=pad.rx=pad.ry=0;return;}
+  if(!playing)return;
+  pad.jump=down.jump;
+  yaw-=pad.rx*2.8*dt;pitch=Math.max(-1.4,Math.min(1.4,pitch-pad.ry*2*dt));
+  if(pad.rx||pad.ry){dolly.rotation.y=yaw;camera.rotation.x=pitch;}
+  if(hit.jump)jumpRequested=true;
+  if(hit.use||hit.use2)interact();
+  if(hit.rank)openRanking();
+  if(hit.time){spi=(spi+1)%3;lastMin=-1;}
+  if(hit.night)tod=(tod>=8&&tod<20)?20:8;
+  if(hit.start)pauseGame();
+}
+function pauseGame(){
+  playing=false;menu.hidden=false;cross.hidden=roomEl.hidden=true;$('play').textContent='Continuar';
+  try{if(document.pointerLockElement)document.exitPointerLock();}catch(e){}
+}
+function padUI(root,hit,dt){
+  const items=[...root.querySelectorAll('button:not(:disabled)')];
+  let i=items.indexOf(document.activeElement);
+  pad.nav-=dt;
+  let d=(hit.down||hit.right)?1:(hit.up||hit.left)?-1:0;
+  const s=Math.abs(pad.ly)>Math.abs(pad.lx)?pad.ly:pad.lx;
+  if(!d&&Math.abs(s)>.6&&pad.nav<=0)d=Math.sign(s);
+  if(d&&items.length){pad.nav=.25;i=i<0?0:(i+d+items.length)%items.length;items[i].focus({focusVisible:true});}
+  const flappy=root===ov&&fpApi;
+  if(flappy&&(hit.jump||hit.use2)){fpApi.flap();return;}
+  if(hit.jump||(flappy&&hit.use)){
+    if(i<0){const first=root===menu?$('play'):items[0];if(first)first.focus({focusVisible:true});if(root===menu)startWithPad();}
+    else if(items[i].id==='play')startWithPad();
+    else items[i].click();
+    return;
+  }
+  if(hit.start&&root===menu){startWithPad();return;}
+  if(hit.back){if(root===ov)closeOv();else if(root===computerUI)closeComputer();}
+}
+function startWithPad(){if(!cur&&!pnameEl.value.trim())pnameEl.value='Convidado';$('play').click();}
+
+/* Configuração para comandos com botões em posições diferentes */
+const CALIB=[['b','jump','Carrega no botão para SALTAR / CONFIRMAR'],['b','use','Carrega no botão para USAR'],['b','back','Carrega no botão para VOLTAR'],['b','rank','Carrega no botão para o RANKING'],['b','start','Carrega no botão para PAUSA'],['a','lx','Empurra o manípulo ESQUERDO para a DIREITA'],['a','ly','Empurra o manípulo ESQUERDO para BAIXO'],['a','rx','Empurra o manípulo DIREITO para a DIREITA'],['a','ry','Empurra o manípulo DIREITO para BAIXO']];
+const calibBtn=el('button',null,'Configurar comando');calibBtn.type='button';$('rank').after(calibBtn);
+calibBtn.onclick=()=>{
+  if(!gamepads().length){msg.textContent='Liga o comando e carrega num botão qualquer, depois tenta outra vez.';return;}
+  calib={i:0,t:0,wait:true,base:null,map:{b:Object.assign({},PAD_STD.b),a:Object.assign({},PAD_STD.a)}};
+};
+function calibStep(g,dt){
+  const c=calib;
+  if(c.wait){
+    if(g.buttons.some(b=>b.pressed)||(c.base&&g.axes.some((v,i)=>Math.abs(v-c.base[i])>.3)))return;
+    c.wait=false;c.base=g.axes.slice();c.t=0;
+  }
+  const step=CALIB[c.i];c.t+=dt;
+  msg.textContent=step[2]+' ('+(c.i+1)+'/'+CALIB.length+', espera para saltar este passo)';
+  let found=false;
+  if(step[0]==='b'){const k=g.buttons.findIndex(b=>b.pressed);if(k>=0){c.map.b[step[1]]=k;found=true;}}
+  else{const k=g.axes.findIndex((v,i)=>Math.abs(v-c.base[i])>.6);if(k>=0){c.map.a[step[1]]=[k,Math.sign(g.axes[k]-c.base[k])];found=true;}}
+  if(found||c.t>7){
+    c.i++;c.wait=true;
+    if(c.i>=CALIB.length){
+      try{const all=JSON.parse(localStorage.getItem(PADKEY)||'{}');all[g.id]=c.map;localStorage.setItem(PADKEY,JSON.stringify(all));}catch(e){}
+      pad.map=c.map;pad.prev={jump:true,use:true,back:true,start:true,rank:true};calib=null;msg.textContent='Comando configurado.';
+    }
+  }
+}
+
+/* ---------- VR: mãos, ponteiro e painéis ---------- */
+const hands=[0,1].map(i=>({c:renderer.xr.getController(i),grip:renderer.xr.getControllerGrip(i),hand:renderer.xr.getHand?renderer.xr.getHand(i):null,src:null}));
+let activeHand=null,held=null;
+const skinVR=new THREE.MeshLambertMaterial({color:0xe3b48c,emissive:0x3a2418});
+function handModel(side){
+  const g=new THREE.Group(),fingers=[];
+  const part=(parent,w,h,d,x,y,z)=>{const m=new THREE.Mesh(new THREE.BoxGeometry(w,h,d),skinVR);m.position.set(x,y,z);parent.add(m);return m;};
+  part(g,.085,.03,.09,0,0,.02);part(g,.06,.04,.08,0,0,.1);
+  for(let k=0;k<4;k++){
+    const a=new THREE.Group();a.position.set((-.03+k*.02)*side,0,-.025);g.add(a);part(a,.017,.02,.045,0,0,-.022);
+    const b=new THREE.Group();b.position.set(0,0,-.045);a.add(b);part(b,.016,.018,.035,0,0,-.017);
+    fingers.push([a,b]);
+  }
+  const th=new THREE.Group();th.position.set(-.045*side,-.005,.035);th.rotation.y=.6*side;g.add(th);part(th,.022,.022,.055,0,0,-.027);
+  g.rotation.z=-1.35*side;g.userData.fingers=fingers;return g;
+}
+hands.forEach(h=>{
+  dolly.add(h.c,h.grip);
+  const line=new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(0,0,0),new THREE.Vector3(0,0,-1)]),new THREE.LineBasicMaterial({color:0x9be7ff,transparent:true,opacity:.55}));
+  h.c.add(line);h.line=line;
+  if(h.hand)dolly.add(h.hand);
+  h.c.addEventListener('connected',e=>{
+    h.src=e.data;const side=e.data.handedness==='left'?-1:1;
+    if(h.model)h.grip.remove(h.model);h.model=null;
+    if(!e.data.hand){h.model=handModel(side);h.grip.add(h.model);}
+    if(!activeHand||side===1)activeHand=h;
+  });
+  h.c.addEventListener('disconnected',()=>{h.src=null;if(h.model)h.grip.remove(h.model);h.model=null;if(held===h)releaseBall(h);});
+  h.c.addEventListener('selectstart',()=>{
+    activeHand=h;
+    if(h.src&&h.src.hand&&!panel.visible&&nearBall(h,.3)){grabBall(h);return;}
+    vrSelect(h);
+  });
+  h.c.addEventListener('selectend',()=>{if(h.src&&h.src.hand)releaseBall(h);});
+  h.c.addEventListener('squeezestart',()=>{activeHand=h;grabBall(h);});
+  h.c.addEventListener('squeezeend',()=>releaseBall(h));
+});
+const vrHandSource=()=>activeHand;
+const vA=new THREE.Vector3(),vB=new THREE.Vector3(),qA=new THREE.Quaternion(),rcP=new THREE.Raycaster();
+function handRay(h,ray){
+  h.c.getWorldPosition(vA);h.c.getWorldQuaternion(qA);vB.set(0,0,-1).applyQuaternion(qA);ray.set(vA,vB);
+}
+/* Em VR apontas com a mão; fora do VR apontas com o centro do ecrã. */
+function aimRay(){
+  if(renderer.xr.isPresenting&&activeHand&&activeHand.src){handRay(activeHand,rc);return;}
+  camera.getWorldPosition(v1);camera.getWorldDirection(v2);rc.set(v1,v2);
+}
+
+/* Bola: agarrar com o grip (perto ou a apontar) e lançar com o movimento do braço */
+const handPos=h=>{const o=(h.src&&h.src.hand&&h.hand)?(h.hand.children[9]||h.hand):h.grip;return o.getWorldPosition(new THREE.Vector3());};
+function nearBall(h,r){return !ball.held&&handPos(h).distanceTo(ball.mesh.position)<r;}
+const trail=[];
+function grabBall(h){
+  if(ball.held||panel.visible)return false;
+  if(!nearBall(h,.7)){handRay(h,rc);const hit=rc.intersectObjects(occ,false)[0];if(!hit||hit.object!==ball.mesh)return false;}
+  const i=occ.indexOf(ball.mesh);if(i>=0)occ.splice(i,1);
+  ball.held=true;ball.vel.set(0,0,0);held=h;trail.length=0;scene.add(ball.mesh);vrMsg('Bola agarrada: mexe o braço e larga o grip.');return true;
+}
+function releaseBall(h){
+  if(!held||held!==h)return;
+  const vel=new THREE.Vector3();
+  if(trail.length>1){const a=trail[0],b=trail[trail.length-1];vel.copy(b.p).sub(a.p).multiplyScalar(1/Math.max(b.t-a.t,.03)).multiplyScalar(1.5).clampLength(0,11);}
+  ball.vel.copy(vel);ball.from=camera.getWorldPosition(new THREE.Vector3());ball.held=false;occ.push(ball.mesh);held=null;
+}
+function updateVRBall(){
+  if(!held)return;
+  const p=handPos(held);ball.mesh.position.copy(p);ball.mesh.position.y+=.05;
+  const t=performance.now()/1000;trail.push({p,t});while(trail.length>2&&t-trail[0].t>.1)trail.shift();
+}
+
+/* Painel 3D (perguntas, computador, menu) */
+const panelCanvas=document.createElement('canvas');panelCanvas.width=1024;panelCanvas.height=768;
+const pctx=panelCanvas.getContext('2d'),panelTex=new THREE.CanvasTexture(panelCanvas);panelTex.encoding=THREE.sRGBEncoding;
+const panel=new THREE.Mesh(new THREE.PlaneGeometry(1.2,.9),new THREE.MeshBasicMaterial({map:panelTex,depthTest:false,transparent:true,toneMapped:false}));
+panel.visible=false;panel.renderOrder=990;scene.add(panel);
+let panelData=null,panelHover=-1;
+function wrapText(text,x,y,w,lh){
+  String(text).split('\n').forEach(par=>{let line='';par.split(' ').forEach(word=>{const test=line?line+' '+word:word;if(pctx.measureText(test).width>w&&line){pctx.fillText(line,x,y);y+=lh;line=word;}else line=test;});pctx.fillText(line,x,y);y+=lh;});
+}
+function drawPanel(){
+  const d=panelData;if(!d)return;
+  pctx.fillStyle='#0e1821';pctx.fillRect(0,0,1024,768);pctx.fillStyle='#0b6e99';pctx.fillRect(0,0,1024,90);
+  pctx.fillStyle='#fff';pctx.textBaseline='middle';pctx.textAlign='left';pctx.font='bold 40px sans-serif';pctx.fillText(d.title,32,46,960);
+  pctx.font='34px sans-serif';if(d.text)wrapText(d.text,32,140,d.canvas?520:960,44);
+  if(d.canvas)pctx.drawImage(d.canvas,590,110,436*360/520+80,630);
+  d.buttons.forEach((b,i)=>{
+    pctx.fillStyle=b.color||(i===panelHover?'#2c9dd2':'#1d3f5c');pctx.fillRect(b.x,b.y,b.w,b.h);
+    if(i===panelHover){pctx.strokeStyle='#fff';pctx.lineWidth=6;pctx.strokeRect(b.x,b.y,b.w,b.h);}
+    pctx.fillStyle='#fff';pctx.font='bold 34px sans-serif';pctx.textAlign='center';pctx.fillText(b.label,b.x+b.w/2,b.y+b.h/2,b.w-20);pctx.textAlign='left';
+  });
+  panelTex.needsUpdate=true;
+}
+const column=(list,y,w)=>list.map((b,i)=>Object.assign({x:32,y:y+i*92,w:w||960,h:78},b));
+function showPanel(data){
+  panelData=data;panelHover=-1;
+  if(!panel.visible){
+    camera.getWorldPosition(v1);camera.getWorldDirection(v2);v2.y=0;v2.normalize();
+    panel.position.copy(v1).addScaledVector(v2,1.35);panel.position.y=v1.y-.1;panel.lookAt(v1);panel.visible=true;
+  }
+  drawPanel();
+}
+function closePanel(){if(!panel.visible)return;panel.visible=false;panelData=null;stopFlappy();}
+function panelButtonAt(h){
+  handRay(h,rcP);const hit=rcP.intersectObject(panel,false)[0];if(!hit||!hit.uv)return -1;
+  const x=hit.uv.x*1024,y=(1-hit.uv.y)*768;
+  return panelData.buttons.findIndex(b=>x>=b.x&&x<=b.x+b.w&&y>=b.y&&y<=b.y+b.h);
+}
+function vrSelect(h){
+  if(held)return;
+  if(panel.visible){
+    const i=h?panelButtonAt(h):-1;
+    if(i>=0)panelData.buttons[i].fn();else if(fpApi)fpApi.flap();
+    return;
+  }
+  interact();
+}
+const CLOSE={label:'Fechar',x:32,y:668,w:520,h:78,fn:closePanel};
+function vrQuiz(n){
+  const p=DB.player(cur||'Convidado'),now=performance.now();
+  const pend=QUIZ.map((q,i)=>i).filter(i=>!p.answered[i]);
+  if((n.quizCool&&now<n.quizCool)||!pend.length){sayLine(n.name,pend.length?n.greet[Math.floor(Math.random()*n.greet.length)]:'Já acertaste em todas as minhas perguntas. Parabéns!');return;}
+  const qi=pend[Math.floor(Math.random()*pend.length)],q=QUIZ[qi],opts=shuffle(q[1].map((t,i)=>({t,ok:i===0})));
+  let done=false;
+  const view=(extra,colors)=>showPanel({title:n.name,text:q[0]+(extra?'\n'+extra:''),buttons:column(opts.map((o,i)=>({label:o.t,color:colors&&colors[i],fn:()=>answer(i)})),330).concat([CLOSE])});
+  function answer(i){
+    if(done)return;done=true;n.quizCool=performance.now()+8000;
+    view(opts[i].ok?'Certo!':'Não é essa. A certa está a verde.',opts.map((o,k)=>o.ok?'#2e9e56':k===i?'#b33a3a':null));
+    if(opts[i].ok&&!p.answered[qi]){p.answered[qi]=1;DB.save();addPoints('conversas',1,'Resposta certa a '+n.name);}
+  }
+  view();
+}
+function vrPoints(){
+  const p=DB.player(cur||'Convidado');
+  showPanel({title:'Os meus pontos: '+p.total,text:Object.keys(CATS).map(k=>CATS[k]+': '+(p.cat[k]||0)).join('\n'),buttons:[CLOSE]});
+}
+function vrFlappy(){
+  stopFlappy();const area=document.createElement('div');flappyView(area);
+  showPanel({title:'Flappy Bird',text:'Gatilho ou botão A para saltar.\n1 ponto por cada minuto de jogo.',canvas:area.querySelector('canvas'),buttons:[CLOSE]});
+}
+function vrComputer(c){
+  if(!cur)cur='Convidado';
+  showPanel({title:'Computador escolar',buttons:column([{label:'Flappy Bird',fn:vrFlappy},{label:'Os meus pontos',fn:vrPoints},{label:'Projeto multimédia',fn:()=>showPanel({title:PAGES.projeto[0],text:PAGES.projeto[1],buttons:[CLOSE]})},{label:'Mapa do Bloco E',fn:()=>showPanel({title:PAGES.mapa[0],text:PAGES.mapa[1],buttons:[CLOSE]})}],140).concat([CLOSE])});
+}
+function vrMenu(){
+  if(panel.visible){closePanel();return;}
+  showPanel({title:'Menu',buttons:column([{label:'Os meus pontos',fn:vrPoints},{label:'Dia / noite',fn:()=>{tod=(tod>=8&&tod<20)?20:8;}},{label:'Velocidade do tempo',fn:()=>{spi=(spi+1)%3;lastMin=-1;}},{label:'Sair do VR',fn:()=>{const s=renderer.xr.getSession();if(s)s.end();}}],140).concat([CLOSE])});
+}
+
+/* Mensagens visíveis dentro do VR */
+const msgCanvas=document.createElement('canvas');msgCanvas.width=1024;msgCanvas.height=96;
+const mctx=msgCanvas.getContext('2d'),msgTex=new THREE.CanvasTexture(msgCanvas);
+const msgMesh=new THREE.Mesh(new THREE.PlaneGeometry(.8,.075),new THREE.MeshBasicMaterial({map:msgTex,transparent:true,depthTest:false,toneMapped:false}));
+msgMesh.position.set(0,-.27,-1.1);msgMesh.renderOrder=1002;msgMesh.visible=false;camera.add(msgMesh);
+let msgTimer=null;
+function vrMsg(t){
+  mctx.clearRect(0,0,1024,96);mctx.fillStyle='rgba(10,20,30,.88)';mctx.fillRect(0,0,1024,96);mctx.fillStyle='#fff';mctx.font='bold 34px sans-serif';mctx.textAlign='center';mctx.textBaseline='middle';mctx.fillText(t,512,48,990);
+  msgTex.needsUpdate=true;msgMesh.visible=true;clearTimeout(msgTimer);msgTimer=setTimeout(()=>{msgMesh.visible=false;},3000);
+}
+
+const vrPrev={};
+function updateVR(dt){
+  if(!renderer.xr.isPresenting)return;
+  hands.forEach(h=>{
+    const gp=h.src&&h.src.gamepad;
+    if(h.model&&gp){
+      const trig=gp.buttons[0]?gp.buttons[0].value:0,grip=gp.buttons[1]?gp.buttons[1].value:0;
+      h.model.userData.fingers.forEach((f,k)=>{const c=(k===0?trig:grip)*1.3;f[0].rotation.x=-c;f[1].rotation.x=-c;});
+    }
+    if(h.hand&&h.src&&h.src.hand)h.hand.children.forEach(j=>{if(!j.userData.dot){j.userData.dot=new THREE.Mesh(new THREE.SphereGeometry(.009,8,6),skinVR);j.add(j.userData.dot);}});
+    h.line.visible=!!h.src&&(h===activeHand);
+    if(gp){
+      const x=!!(gp.buttons[4]&&gp.buttons[4].pressed),y=!!(gp.buttons[5]&&gp.buttons[5].pressed),side=h.src.handedness;
+      const was=vrPrev[side]||{};
+      if(side==='left'&&x&&!was.x)vrMenu();
+      if(side==='left'&&y&&!was.y)vrPoints();
+      if(side==='right'&&x&&!was.x){if(fpApi)fpApi.flap();else jumpRequested=true;}
+      if(side==='right'&&y&&!was.y){if(panel.visible)closePanel();else tod=(tod>=8&&tod<20)?20:8;}
+      vrPrev[side]={x,y};
+    }
+  });
+  if(fpApi&&panel.visible){fpApi.tick(dt);drawPanel();}
+  let len=1.5;
+  if(activeHand&&activeHand.src){
+    if(panel.visible){const i=panelButtonAt(activeHand);if(i!==panelHover){panelHover=i;drawPanel();}}
+    handRay(activeHand,rc);
+    const hit=rc.intersectObjects(panel.visible?[panel]:occ,false)[0];if(hit)len=hit.distance;
+    activeHand.line.scale.z=len;
+    ret.position.copy(rc.ray.origin).addScaledVector(rc.ray.direction,Math.max(.1,len-.02));
+    camera.getWorldPosition(v1);ret.lookAt(v1);ret.scale.setScalar(Math.max(.5,ret.position.distanceTo(v1)/1.2));
+  }
+  if(panel.visible){camera.getWorldPosition(v1);if(v1.distanceTo(panel.position)>3.2)closePanel();}
+}
+renderer.xr.addEventListener('sessionstart',()=>{
+  scene.add(ret);
+  const left=hands[0].grip;hands[0].grip.add(km);km.position.set(0,.07,.07);km.rotation.x=-Math.PI/2.4;km.scale.setScalar(.4);
+  vrMsg('Gatilho: usar · Grip: agarrar · A: saltar · X: menu');
+});
+renderer.xr.addEventListener('sessionend',()=>{
+  closePanel();if(held)releaseBall(held);msgMesh.visible=false;
+  camera.add(ret);ret.position.set(0,0,-1.2);ret.rotation.set(0,0,0);ret.scale.setScalar(1);
+  ret.add(km);km.position.set(.4,.27,0);km.rotation.set(0,0,0);km.scale.setScalar(1);
+});
+/* No Quest, o relógio fica no comando que estiver na mão esquerda. */
+hands.forEach(h=>h.c.addEventListener('connected',e=>{if(e.data.handedness==='left'&&renderer.xr.isPresenting)h.grip.add(km);}));
+
 const clock=new THREE.Clock();
 renderer.setAnimationLoop(()=>{
   const dt=Math.min(clock.getDelta(),.05),t=clock.elapsedTime;
+  pollPad(dt);updateVR(dt);
   if(playing||renderer.xr.isPresenting){if(!uiOpen)step(dt);hud();trackWorld();tod=(tod+dt*SPD[spi]/60)%24;}
   scoreEl.hidden=!(playing&&cur&&!renderer.xr.isPresenting);
-  lockHint.hidden=!(playing&&!locked&&!uiOpen&&!renderer.xr.isPresenting&&menu.hidden);
+  lockHint.hidden=!(playing&&!pad.on&&!locked&&!uiOpen&&!renderer.xr.isPresenting&&menu.hidden);
   weather(dt);
   for(const d of doors){
     d.t=Math.min(1,Math.max(0,d.t+(d.target?1:-1)*dt*1.8));
@@ -1321,7 +1612,7 @@ renderer.setAnimationLoop(()=>{
   npcs.forEach(n=>updateNPC(n,dt,t));
   chatPairs(t);
   groups.forEach(G=>updateGroup(G,dt,t));
-  updateBall(dt);updateVRBall(dt);
+  updateBall(dt);updateVRBall();
   renderer.render(scene,camera);
 });
 
